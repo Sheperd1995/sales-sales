@@ -44,47 +44,113 @@ DEFAULT_DATA = [
 
 SAVE_FILE = "sales_31_stores.csv"
 
+def clean_df(df_up):
+    """Clean any uploaded Excel/CSV to standard columns"""
+    df_up.columns = [str(c).strip().upper() for c in df_up.columns]
+    # Map your columns: Store | Grade | Target | ACTUAL | DIFF | % TT
+    rename_map = {}
+    for c in df_up.columns:
+        if c == "STORE" or "STORE" in c or "BRANCH" in c or "SHOP" in c:
+            rename_map[c] = "Store"
+        elif c == "GRADE":
+            rename_map[c] = "Grade"
+        elif "TARGET" in c or "BUDGET" in c:
+            rename_map[c] = "Target"
+        elif "ACTUAL" in c or "SALES" in c:
+            rename_map[c] = "Actual Sales"
+        elif "% TT" in c or "%" in c or "TT" == c or "ACHIEVEMENT" in c:
+            rename_map[c] = "% TT"
+        elif "DIFF" in c or "VARIANCE" in c:
+            rename_map[c] = "DIFF"
+    df_up = df_up.rename(columns=rename_map)
+    # Keep only needed cols if they exist
+    for col in ["Target", "Actual Sales"]:
+        if col in df_up.columns:
+            df_up[col] = pd.to_numeric(df_up[col], errors="coerce").fillna(0)
+    if "Store" not in df_up.columns:
+        return None
+    if "Target" not in df_up.columns:
+        df_up["Target"] = 0
+    if "Actual Sales" not in df_up.columns:
+        df_up["Actual Sales"] = 0
+    if "Grade" not in df_up.columns:
+        df_up["Grade"] = "C"
+    if "% TT" not in df_up.columns:
+        df_up["% TT"] = (df_up["Actual Sales"] / df_up["Target"].replace(0, 1) * 100).round(1)
+    df_up["% TT"] = pd.to_numeric(df_up["% TT"], errors="coerce").fillna(0)
+    df_up["DIFF"] = df_up["Actual Sales"] - df_up["Target"]
+    return df_up
+
 # --- TABS ---
 tab_upload, tab_form, tab_dashboard = st.tabs(["📂 1. ADD EXCEL SHEET", "📝 2. DAILY FORM - 31 Stores", "📊 3. DASHBOARD"])
 
 # =====================================================
-# TAB 1: EXCEL UPLOAD
+# TAB 1: EXCEL UPLOAD - SAFE VERSION, NO CRASH
 # =====================================================
 with tab_upload:
     st.header("Add Your Excel Sheet Here")
     st.markdown("Your Excel must have columns: **Store | Grade | Target | ACTUAL | DIFF | % TT**")
+    st.markdown("**Tip:** If Excel fails, save your file as **CSV** and upload the CSV - it always works.")
     
-    uploaded = st.file_uploader("Upload Excel / CSV", type=["xlsx", "xls", "csv"])
+    uploaded = st.file_uploader("Upload Excel / CSV", type=["xlsx", "xls", "csv"], key="main_upload")
     
     if uploaded is not None:
-        if uploaded.name.endswith(".csv"):
-            df_up = pd.read_csv(uploaded)
+        df_up = None
+        # --- SAFE READ ---
+        if uploaded.name.lower().endswith(".csv"):
+            try:
+                df_up = pd.read_csv(uploaded)
+            except Exception as e:
+                st.error(f"Could not read CSV: {e}")
         else:
-            df_up = pd.read_excel(uploaded)
+            # Excel - needs openpyxl
+            try:
+                df_up = pd.read_excel(uploaded)
+            except ImportError:
+                st.error("⚠️ Excel reader (openpyxl) is missing on Streamlit Cloud.")
+                st.info("👉 FIX: In GitHub, create file `requirements.txt` with:\n\nstreamlit\npandas\nopenpyxl\n\nThen Manage app > Reboot. OR for now, save your Excel as CSV and upload the CSV.")
+                st.stop()
+            except Exception as e:
+                st.error(f"Could not read Excel: {e}")
+                st.info("Try saving your Excel as CSV and uploading the CSV instead.")
+                st.stop()
         
-        # Clean columns
-        df_up.columns = [str(c).strip().upper() for c in df_up.columns]
-        df_up = df_up.rename(columns={"% TT": "% TT", "ACTUAL": "Actual Sales", "TARGET": "Target", "STORE": "Store", "GRADE": "Grade"})
-        
-        # Clean numbers
-        for col in ["Target", "Actual Sales"]:
-            if col in df_up.columns:
-                df_up[col] = pd.to_numeric(df_up[col], errors="coerce").fillna(0)
-        if "% TT" not in df_up.columns:
-            df_up["% TT"] = (df_up["Actual Sales"] / df_up["Target"] * 100).round(1)
-        df_up["DIFF"] = df_up["Actual Sales"] - df_up["Target"]
-        df_up["Date"] = str(date.today())
-        df_up["Day"] = date.today().day
-        
-        st.success(f"✅ Loaded {len(df_up)} stores from {uploaded.name}")
-        st.dataframe(df_up, use_container_width=True)
-        
-        if st.button("💾 Save Uploaded Excel as Today's Data"):
-            df_up.to_csv(SAVE_FILE, index=False)
-            st.success("Saved! Go to Dashboard tab.")
-            st.balloons()
+        if df_up is not None:
+            df_clean = clean_df(df_up)
+            if df_clean is None:
+                st.error("Could not find 'Store' column. Check your Excel headers.")
+            else:
+                df_clean["Date"] = str(date.today())
+                df_clean["Day"] = date.today().day
+                st.success(f"✅ Loaded {len(df_clean)} stores from {uploaded.name}")
+                st.dataframe(df_clean, use_container_width=True)
+                if st.button("💾 Save Uploaded File as Today's Data"):
+                    df_clean.to_csv(SAVE_FILE, index=False)
+                    st.success("Saved! Go to Dashboard tab.")
+                    st.balloons()
     else:
-        st.info("👆 Upload your Excel file here to see it in the Dashboard.")
+        st.info("👆 Upload your Excel / CSV file here to see it in the Dashboard.")
+
+    st.divider()
+    st.subheader("Upload Products Excel (For Right-Side Graph)")
+    st.markdown("Columns: **Product | Sales**")
+    prod_upload = st.file_uploader("Upload Products Excel / CSV", type=["xlsx", "xls", "csv"], key="prod_upload")
+    if prod_upload is not None:
+        try:
+            if prod_upload.name.lower().endswith(".csv"):
+                df_prod_up = pd.read_csv(prod_upload)
+            else:
+                df_prod_up = pd.read_excel(prod_upload)
+            df_prod_up.columns = [str(c).strip().upper() for c in df_prod_up.columns]
+            df_prod_up = df_prod_up.rename(columns={"PRODUCT": "Product", "SALES": "Sales"})
+            st.dataframe(df_prod_up.head(10), use_container_width=True)
+            if st.button("Save Products Data"):
+                df_prod_up.to_csv("products.csv", index=False)
+                st.success("Products saved!")
+        except ImportError:
+            st.error("Need openpyxl for Excel. Upload CSV for products, or add requirements.txt")
+        except Exception as e:
+            st.error(f"Error: {e}")
 
 # =====================================================
 # TAB 2: FORM
@@ -95,7 +161,6 @@ with tab_form:
     day_of_month = st.number_input("Day of Month (for pace)", min_value=1, max_value=31, value=report_date.day)
     st.markdown("Enter ACTUAL sales. Target & Grade are already filled.")
 
-    # Load last values if exists
     default_actual = {}
     if os.path.exists(SAVE_FILE):
         try:
@@ -132,12 +197,11 @@ with tab_form:
             st.dataframe(df_new, use_container_width=True)
 
 # =====================================================
-# TAB 3: DASHBOARD
+# TAB 3: DASHBOARD - NO PLOTLY, NO CRASH
 # =====================================================
 with tab_dashboard:
     st.header("Dashboard - 31 Stores")
 
-    # Load data
     if os.path.exists(SAVE_FILE):
         try:
             df = pd.read_csv(SAVE_FILE)
@@ -158,20 +222,20 @@ with tab_dashboard:
     df["Target"] = pd.to_numeric(df["Target"], errors="coerce").fillna(0)
     df["Actual Sales"] = pd.to_numeric(df["Actual Sales"], errors="coerce").fillna(0)
     if "% TT" not in df.columns:
-        df["% TT"] = (df["Actual Sales"] / df["Target"] * 100).round(1)
+        df["% TT"] = (df["Actual Sales"] / df["Target"].replace(0, 1) * 100).round(1)
     df["% TT"] = pd.to_numeric(df["% TT"], errors="coerce").fillna(0)
     df["DIFF"] = df["Actual Sales"] - df["Target"]
 
     # Filters
     f1, f2 = st.columns(2)
-    grade_opts = sorted(df["Grade"].unique().tolist())
+    grade_opts = sorted(df["Grade"].astype(str).unique().tolist())
     grade_filter = f1.multiselect("Filter by Grade", options=grade_opts, default=grade_opts)
     group_filter = f2.radio("Group", ["All 31 Stores", "My 7 Stores (LP/NW/MP)", "Ekurhuleni Only"], horizontal=True)
 
     seven = ["MALL AT EMBA", "RIVERWALK", "KLERKSDORP", "THAVANI", "PARKVIEW", "MFULA", "NCHELELE"]
     ekurhuleni = ["TEMBISA", "ITONKA SQUARE", "TSAKANE", "KATLEHONG", "CARNIVAL", "RONDEBULT"]
 
-    df = df[df["Grade"].isin(grade_filter)]
+    df = df[df["Grade"].astype(str).isin(grade_filter)]
     if group_filter == "My 7 Stores (LP/NW/MP)":
         df = df[df["Store"].isin(seven)]
     if group_filter == "Ekurhuleni Only":
@@ -196,14 +260,23 @@ with tab_dashboard:
     with left:
         st.markdown("**Stores by Sales**")
         df_top5_sales = df.sort_values("Actual Sales", ascending=False).head(5)
-        st.bar_chart(df_top5_sales.set_index("Store")["Actual Sales"], height=350)
+        if len(df_top5_sales) > 0:
+            st.bar_chart(df_top5_sales.set_index("Store")["Actual Sales"], height=350)
+        else:
+            st.info("No sales data yet")
     with right:
         st.markdown("**Top 5 Products By Sales**")
-        # Replace with your real products Excel later - this is example
-        df_prod = pd.DataFrame({
-            "Product": ["Meat Pie", "Outback Lager", "Cloudberry Liqueur", "Creamed Cheese", "Sugar Pie"],
-            "Sales": [1800, 3100, 4200, 4700, 13400]
-        }).set_index("Product")
+        # Load real products if uploaded, else example
+        if os.path.exists("products.csv"):
+            try:
+                df_prod = pd.read_csv("products.csv")
+                df_prod.columns = [str(c).strip().upper() for c in df_prod.columns]
+                df_prod = df_prod.rename(columns={"PRODUCT": "Product", "SALES": "Sales"})
+                df_prod = df_prod.sort_values("Sales", ascending=False).head(5).set_index("Product")
+            except:
+                df_prod = pd.DataFrame({"Product": ["Meat Pie", "Outback Lager", "Cloudberry Liqueur", "Creamed Cheese", "Sugar Pie"], "Sales": [1800, 3100, 4200, 4700, 13400]}).set_index("Product")
+        else:
+            df_prod = pd.DataFrame({"Product": ["Meat Pie", "Outback Lager", "Cloudberry Liqueur", "Creamed Cheese", "Sugar Pie"], "Sales": [1800, 3100, 4200, 4700, 13400]}).set_index("Product")
         st.bar_chart(df_prod, horizontal=True, height=350)
 
     st.divider()
