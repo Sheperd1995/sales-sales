@@ -1,151 +1,78 @@
 import streamlit as st
 import pandas as pd
-import math
-from pathlib import Path
+import plotly.express as px
 
-# Set the title and favicon that appear in the Browser's tab bar.
-st.set_page_config(
-    page_title='GDP dashboard',
-    page_icon=':earth_americas:', # This is an emoji shortcode. Could be a URL too.
-)
+# --- Use your df from the Excel upload ---
+# df must have: Store | Actual Sales
+# For products, add a second sheet / second upload with: Product | Sales
 
-# -----------------------------------------------------------------------------
-# Declare some useful functions.
+st.header("Stores by Sales  |  Top 5 Products By Sales")
 
-@st.cache_data
-def get_gdp_data():
-    """Grab GDP data from a CSV file.
+col_left, col_right = st.columns(2)
 
-    This uses caching to avoid having to read the file every time. If we were
-    reading from an HTTP endpoint instead of a file, it's a good idea to set
-    a maximum age to the cache with the TTL argument: @st.cache_data(ttl='1d')
-    """
+# ================= LEFT: STORES BY SALES =================
+with col_left:
+    st.subheader("Stores by Sales")
+    # Top 5 stores by Actual Sales - like in your photo
+    df_top5_stores = df.sort_values("Actual Sales", ascending=False).head(5)
 
-    # Instead of a CSV on disk, you could read from an HTTP endpoint here too.
-    DATA_FILENAME = Path(__file__).parent/'data/gdp_data.csv'
-    raw_gdp_df = pd.read_csv(DATA_FILENAME)
-
-    MIN_YEAR = 1960
-    MAX_YEAR = 2022
-
-    # The data above has columns like:
-    # - Country Name
-    # - Country Code
-    # - [Stuff I don't care about]
-    # - GDP for 1960
-    # - GDP for 1961
-    # - GDP for 1962
-    # - ...
-    # - GDP for 2022
-    #
-    # ...but I want this instead:
-    # - Country Name
-    # - Country Code
-    # - Year
-    # - GDP
-    #
-    # So let's pivot all those year-columns into two: Year and GDP
-    gdp_df = raw_gdp_df.melt(
-        ['Country Code'],
-        [str(x) for x in range(MIN_YEAR, MAX_YEAR + 1)],
-        'Year',
-        'GDP',
+    fig_stores = px.bar(
+        df_top5_stores,
+        x="Store",
+        y="Actual Sales",
+        text="Actual Sales",
+        color_discrete_sequence=["#2196F3"]  # Same blue as photo
     )
+    fig_stores.update_traces(
+        texttemplate="R %{text:,.1f}K",  # Shows R77.5K style
+        textposition="outside"
+    )
+    # Convert to K for display like photo: R77.5K
+    fig_stores.update_layout(
+        yaxis_title="",
+        xaxis_title="",
+        yaxis_tickprefix="R",
+        showlegend=False,
+        plot_bgcolor="white",
+        height=450,
+        margin=dict(l=10, r=10, t=10, b=10),
+        yaxis=dict(gridcolor="#E0E0E0", tickformat=".0f")
+    )
+    fig_stores.update_yaxes(ticksuffix="K")
+    st.plotly_chart(fig_stores, use_container_width=True)
 
-    # Convert years from string to integers
-    gdp_df['Year'] = pd.to_numeric(gdp_df['Year'])
+# ================= RIGHT: TOP 5 PRODUCTS BY SALES =================
+with col_right:
+    st.subheader("Top 5 Products By Sales")
 
-    return gdp_df
+    # If you have a Products Excel, upload it. If not, use this example:
+    # Replace this with your real product data
+    df_products = pd.DataFrame({
+        "Product": ["Meat Pie", "Outback Lager", "Cloudberry Liqueur", "Creamed Cheese", "Sugar Pie"],
+        "Sales": [1800, 3100, 4200, 4700, 13400]
+    })
+    # Sort so biggest is at bottom like photo
+    df_products = df_products.sort_values("Sales", ascending=True)
 
-gdp_df = get_gdp_data()
-
-# -----------------------------------------------------------------------------
-# Draw the actual page
-
-# Set the title that appears at the top of the page.
-'''
-# :earth_americas: GDP dashboard
-
-Browse GDP data from the [World Bank Open Data](https://data.worldbank.org/) website. As you'll
-notice, the data only goes to 2022 right now, and datapoints for certain years are often missing.
-But it's otherwise a great (and did I mention _free_?) source of data.
-'''
-
-# Add some spacing
-''
-''
-
-min_value = gdp_df['Year'].min()
-max_value = gdp_df['Year'].max()
-
-from_year, to_year = st.slider(
-    'Which years are you interested in?',
-    min_value=min_value,
-    max_value=max_value,
-    value=[min_value, max_value])
-
-countries = gdp_df['Country Code'].unique()
-
-if not len(countries):
-    st.warning("Select at least one country")
-
-selected_countries = st.multiselect(
-    'Which countries would you like to view?',
-    countries,
-    ['DEU', 'FRA', 'GBR', 'BRA', 'MEX', 'JPN'])
-
-''
-''
-''
-
-# Filter the data
-filtered_gdp_df = gdp_df[
-    (gdp_df['Country Code'].isin(selected_countries))
-    & (gdp_df['Year'] <= to_year)
-    & (from_year <= gdp_df['Year'])
-]
-
-st.header('GDP over time', divider='gray')
-
-''
-
-st.line_chart(
-    filtered_gdp_df,
-    x='Year',
-    y='GDP',
-    color='Country Code',
-)
-
-''
-''
-
-
-first_year = gdp_df[gdp_df['Year'] == from_year]
-last_year = gdp_df[gdp_df['Year'] == to_year]
-
-st.header(f'GDP in {to_year}', divider='gray')
-
-''
-
-cols = st.columns(4)
-
-for i, country in enumerate(selected_countries):
-    col = cols[i % len(cols)]
-
-    with col:
-        first_gdp = first_year[first_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
-        last_gdp = last_year[last_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
-
-        if math.isnan(first_gdp):
-            growth = 'n/a'
-            delta_color = 'off'
-        else:
-            growth = f'{last_gdp / first_gdp:,.2f}x'
-            delta_color = 'normal'
-
-        st.metric(
-            label=f'{country} GDP',
-            value=f'{last_gdp:,.0f}B',
-            delta=growth,
-            delta_color=delta_color
-        )
+    fig_products = px.bar(
+        df_products,
+        x="Sales",
+        y="Product",
+        orientation="h",
+        text="Sales",
+        color_discrete_sequence=["#2AA5C4"]  # Same teal-blue as photo
+    )
+    fig_products.update_traces(
+        texttemplate="%{text:.1f}K",
+        textposition="outside"
+    )
+    fig_products.update_layout(
+        xaxis_title="",
+        yaxis_title="",
+        showlegend=False,
+        plot_bgcolor="white",
+        height=450,
+        margin=dict(l=10, r=10, t=10, b=10),
+        xaxis=dict(gridcolor="white", tickformat=".0f")
+    )
+    st.plotly_chart(fig_products, use_container_width=True)
